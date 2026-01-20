@@ -1,0 +1,71 @@
+---
+- name: Check if groups exist
+  ansible.builtin.command:
+    cmd: "gcloud identity groups describe {{ item.value | regex_replace('^(group|user):', '') }} --billing-project={{ active_quota_project }}"
+  loop: "{{ fast_groups | dict2items }}"
+  loop_control:
+    label: "{{ item.value }}"
+  register: group_checks
+  failed_when: false
+  changed_when: false
+  delegate_to: localhost
+  when: 
+    - not ansible_check_mode
+    - active_quota_project != ""
+    - not (item.value.startswith('user:'))
+
+- name: Create missing Cloud Identity Groups
+  ansible.builtin.command:
+    cmd: >
+      gcloud identity groups create "{{ item.item.value | regex_replace('^(group|user):', '') }}"
+      --organization="{{ org_id }}"
+      --display-name="{{ item.item.key }}"
+      --billing-project={{ active_quota_project }}
+  loop: "{{ group_checks.results | default([]) }}"
+  loop_control:
+    label: "{{ item.item.value | default('skip') }}"
+  when: 
+    - not ansible_check_mode
+    - not item.skipped | default(false)
+    - item.rc | default(1) != 0
+    - active_quota_project != ""
+  register: group_creation
+  changed_when: group_creation.rc == 0
+  delegate_to: localhost
+
+- name: Check user membership in gcp-organization-admins group
+  ansible.builtin.command:
+    cmd: >
+      gcloud identity groups memberships check-transitive-membership
+      --group-email="{{ fast_groups['gcp-organization-admins'] | regex_replace('^(group|user):', '') }}"
+      --member-email="{{ gcloud_active_account }}"
+      --billing-project={{ active_quota_project }}
+  register: admin_membership_check
+  failed_when: false
+  changed_when: false
+  delegate_to: localhost
+  when: 
+    - not ansible_check_mode
+    - active_quota_project != ""
+    - gcloud_active_account is defined
+    - fast_groups['gcp-organization-admins'] is defined
+    - not (fast_groups['gcp-organization-admins'].startswith('user:'))
+
+- name: Add user to gcp-organization-admins group if missing
+  ansible.builtin.command:
+    cmd: >
+      gcloud identity groups memberships add
+      --group-email="{{ fast_groups['gcp-organization-admins'] | regex_replace('^(group|user):', '') }}"
+      --member-email="{{ gcloud_active_account }}"
+      --roles="OWNER,MEMBER"
+      --billing-project={{ active_quota_project }}
+  when: 
+    - not ansible_check_mode
+    - active_quota_project != ""
+    - gcloud_active_account is defined
+    - fast_groups['gcp-organization-admins'] is defined
+    - not (fast_groups['gcp-organization-admins'].startswith('user:'))
+    - "'hasMembership: true' not in (admin_membership_check.stdout | default(''))"
+  register: admin_membership_addition
+  changed_when: admin_membership_addition.rc == 0
+  delegate_to: localhost

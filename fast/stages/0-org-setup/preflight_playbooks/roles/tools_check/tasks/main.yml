@@ -1,0 +1,38 @@
+---
+- name: Check if gcloud is installed
+  ansible.builtin.command:
+    cmd: which gcloud
+  register: gcloud_path
+  failed_when: false
+  changed_when: false
+
+- name: Get gcloud version
+  ansible.builtin.command:
+    cmd: gcloud --version
+  register: gcloud_version
+  failed_when: false
+  changed_when: false
+  when: gcloud_path.rc == 0
+
+- name: Record gcloud check
+  ansible.builtin.set_fact:
+    preflight_results: "{{ preflight_results + [{'section': 'SYSTEM', 'test': 'gcloud installed', 'status': (gcloud_path.rc == 0) | ternary('PASS', 'FAIL'), 'detail': (gcloud_path.stdout + ' (' + gcloud_version.stdout_lines[0] + ')') if gcloud_path.rc == 0 else 'gcloud not found'}] }}"
+
+- name: 1b. Check if terraform is installed
+  ansible.builtin.command:
+    cmd: which terraform
+  register: terraform_path
+  failed_when: false
+  changed_when: false
+
+- name: Get terraform version
+  ansible.builtin.command:
+    cmd: terraform version -json
+  register: terraform_version
+  failed_when: false
+  changed_when: false
+  when: terraform_path.rc == 0
+
+- name: Record terraform check
+  ansible.builtin.set_fact:
+    preflight_results: "{{ preflight_results + [{'section': 'SYSTEM', 'test': 'terraform installed', 'status': (terraform_path.rc == 0) | ternary('PASS', 'FAIL'), 'detail': (terraform_path.stdout + ' (v' + (terraform_version.stdout | from_json).terraform_version + ')') if terraform_path.rc == 0 else 'terraform not found'}] }}"

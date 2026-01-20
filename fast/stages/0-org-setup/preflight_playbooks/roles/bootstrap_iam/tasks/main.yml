@@ -1,0 +1,26 @@
+---
+- name: Define FAST Bootstrap Roles
+  ansible.builtin.set_fact:
+    fast_bootstrap_roles:
+      - roles/billing.admin
+      - roles/logging.admin
+      - roles/iam.organizationRoleAdmin
+      - roles/orgpolicy.policyAdmin
+      - roles/resourcemanager.folderAdmin
+      - roles/resourcemanager.organizationAdmin
+      - roles/resourcemanager.projectCreator
+      - roles/resourcemanager.tagAdmin
+      - roles/owner
+
+- name: Get Current Organization IAM Policy
+  ansible.builtin.command:
+    cmd: gcloud organizations get-iam-policy {{ org_id }} --format=json
+  register: current_org_policy
+  changed_when: false
+  check_mode: no
+
+- name: Process Bootstrap Roles
+  include_tasks: apply_role.yml
+  loop: "{{ fast_bootstrap_roles }}"
+  loop_control:
+    loop_var: current_role

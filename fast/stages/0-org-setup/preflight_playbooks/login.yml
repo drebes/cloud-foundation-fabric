@@ -1,0 +1,33 @@
+---
+- name: Authenticate Google Cloud
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    preflight_results: []
+
+  roles:
+    - gcloud_info
+    - adc_info
+
+  tasks:
+    - name: Authentication Gatekeeper
+      ansible.builtin.include_role:
+        name: gcloud_auth
+      when: (not gcloud_is_authenticated | bool) or (not (adc_token_valid | default(false) | bool))
+
+    - name: Refresh facts and final check
+      block:
+        - name: Refresh gcloud facts
+          ansible.builtin.include_role:
+            name: gcloud_info
+        - name: Refresh ADC facts
+          ansible.builtin.include_role:
+            name: adc_info
+      when: not (gcloud_is_authenticated | bool and (adc_token_valid | default(false) | bool))
+
+    - name: Status Report
+      ansible.builtin.debug:
+        msg:
+          - "gcloud CLI: {{ 'Authenticated' if gcloud_is_authenticated | bool else 'FAILED' }}"
+          - "ADC: {{ 'Authenticated' if adc_token_valid | default(false) | bool else 'FAILED' }}"

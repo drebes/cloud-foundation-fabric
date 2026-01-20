@@ -1,0 +1,38 @@
+---
+- name: Define FAST Bootstrap Roles
+  ansible.builtin.set_fact:
+    fast_bootstrap_roles:
+      - roles/billing.admin
+      - roles/logging.admin
+      - roles/iam.organizationRoleAdmin
+      - roles/orgpolicy.policyAdmin
+      - roles/resourcemanager.folderAdmin
+      - roles/resourcemanager.organizationAdmin
+      - roles/resourcemanager.projectCreator
+      - roles/resourcemanager.tagAdmin
+      - roles/owner
+
+- name: Get Current Organization IAM Policy
+  ansible.builtin.command:
+    cmd: gcloud organizations get-iam-policy {{ org_id }} --format=json
+  register: current_org_policy
+  changed_when: false
+
+- name: Verify Bootstrap Roles
+  ansible.builtin.set_fact:
+    missing_bootstrap_roles: "{{ missing_bootstrap_roles | default([]) + [item] }}"
+  loop: "{{ fast_bootstrap_roles }}"
+  when: >
+    (current_org_policy.stdout | from_json | json_query("bindings[?role=='" + item + "'].members[]") | default([], true) | select('search', fast_groups['gcp-organization-admins']) | list | length) == 0
+
+- name: Record bootstrap permission check
+  ansible.builtin.set_fact:
+    preflight_results: >-
+      {{
+        preflight_results + [{
+          'section': 'GOOGLE IAM',
+          'test': 'Bootstrap Roles',
+          'status': (missing_bootstrap_roles is not defined) | ternary('PASS', 'FAIL'),
+          'detail': 'All roles granted' if (missing_bootstrap_roles is not defined) else 'Missing: ' + (missing_bootstrap_roles | join(', ')) + '. Recommendation: run bootstrap_permissions.yml'
+        }]
+      }}

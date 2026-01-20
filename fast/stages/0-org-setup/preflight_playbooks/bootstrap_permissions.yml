@@ -1,0 +1,11 @@
+---
+- name: Bootstrap FAST Permissions
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    # No vars needed here, using group_vars/all.yml
+
+  roles:
+    - fast_info
+    - bootstrap_iam

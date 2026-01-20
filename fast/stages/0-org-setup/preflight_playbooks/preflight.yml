@@ -1,0 +1,79 @@
+---
+- name: Preflight Checks
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    preflight_results: []
+
+  tasks:
+    - name: Run tools check
+      ansible.builtin.include_role:
+        name: tools_check
+
+    - name: Run FAST info discovery
+      ansible.builtin.include_role:
+        name: fast_info
+
+    - name: Run gcloud info discovery
+      ansible.builtin.include_role:
+        name: gcloud_info
+
+    - name: Run remaining checks if authenticated
+      when: gcloud_is_authenticated | default(false)
+      block:
+        - name: Run ADC info discovery
+          ansible.builtin.include_role:
+            name: adc_info
+
+        - name: Run ADC check
+          ansible.builtin.include_role:
+            name: adc_check
+
+        - name: Run Permissions check
+          ansible.builtin.include_role:
+            name: perms_check
+
+        - name: Run Bootstrap check
+          ansible.builtin.include_role:
+            name: bootstrap_check
+
+    - name: Record skipped checks if not authenticated
+      ansible.builtin.set_fact:
+        preflight_results: >-
+          {{
+            preflight_results + [{
+              'section': 'REMAINING CHECKS',
+              'test': 'All other checks',
+              'status': 'SKIP',
+              'detail': 'Skipped due to gcloud authentication failure'
+            }]
+          }}
+      when: not (gcloud_is_authenticated | default(false))
+
+    - name: Display Preflight Results
+      ansible.builtin.pause:
+        seconds: 1
+        prompt: |
+          ======================================================================
+                                PREFLIGHT CHECK RESULTS
+          ======================================================================
+          {% set current_section = namespace(name='') %}
+          {% for result in preflight_results %}
+          {% if result.section != current_section.name %}
+
+          [ {{ result.section }} ]
+          {% set current_section.name = result.section %}
+          {% endif %}
+          {{ "[PASS]" if result.status == 'PASS' else "[FAIL]" if result.status == 'FAIL' else "[SKIP]" }} {{ "%-25s" | format(result.test) }} : {{ result.detail }}
+          {% endfor %}
+          ======================================================================
+
+    - name: Final Readiness Message
+      ansible.builtin.debug:
+        msg: "Ready to take-off. FASTen your seatbelts!"
+      when: preflight_results | selectattr('status', 'equalto', 'FAIL') | list | length == 0
+
+    - name: "Stop execution if checks failed"
+      ansible.builtin.meta: end_play
+      when: preflight_results | selectattr('status', 'equalto', 'FAIL') | list | length > 0

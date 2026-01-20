@@ -1,0 +1,13 @@
+---
+google_workspace_org_id: "388661366852"
+google_workspace_project_name_prefix: "adc-quota"
+google_workspace_services:
+  - "bigquery.googleapis.com"
+  - "cloudbilling.googleapis.com"
+  - "cloudidentity.googleapis.com"
+  - "cloudresourcemanager.googleapis.com"
+  - "essentialcontacts.googleapis.com"
+  - "iam.googleapis.com"
+  - "logging.googleapis.com"
+  - "orgpolicy.googleapis.com"
+  - "serviceusage.googleapis.com"

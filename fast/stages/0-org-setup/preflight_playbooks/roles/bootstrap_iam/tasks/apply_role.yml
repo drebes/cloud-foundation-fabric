@@ -1,0 +1,19 @@
+- name: Check if {{ current_role }} exists
+  ansible.builtin.set_fact:
+    role_is_present: "{{ (current_org_policy.stdout | from_json | json_query(\"bindings[?role=='\" + current_role + \"'].members[]\") | default([], true) | select('search', fast_groups['gcp-organization-admins']) | list | length) > 0 }}"
+
+- name: "OK: {{ current_role }} exists"
+  ansible.builtin.debug:
+    msg: "Role {{ current_role }} is present."
+  when: role_is_present | default(false) | bool
+
+- name: "Grant {{ current_role }}"
+  ansible.builtin.command:
+    cmd: >
+      gcloud organizations add-iam-policy-binding {{ org_id }}
+      --member="{{ fast_groups['gcp-organization-admins'] if fast_groups['gcp-organization-admins'].startswith('group:') or fast_groups['gcp-organization-admins'].startswith('user:') else 'group:' ~ fast_groups['gcp-organization-admins'] }}"
+      --role="{{ current_role }}"
+      --condition=None
+  when: not (role_is_present | default(false) | bool)
+  register: grant_result
+  changed_when: "'Updated IAM policy' in grant_result.stderr"

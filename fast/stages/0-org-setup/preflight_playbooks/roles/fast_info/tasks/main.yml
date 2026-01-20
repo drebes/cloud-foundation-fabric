@@ -1,0 +1,46 @@
+---
+- name: Read FAST Configuration file
+  ansible.builtin.slurp:
+    src: "{{ tfvars_file }}"
+  register: tfvars_slurp
+
+- name: Detect Defaults file
+  ansible.builtin.set_fact:
+    defaults_file_path: >-
+      {{ tfvars_slurp.content | b64decode | regex_findall('defaults\s*=\s*"([^"]+)"') | first | default('') }}
+
+- name: Parse FAST Configuration from tfvars
+  ansible.builtin.set_fact:
+    org_id: >-
+      {{ tfvars_slurp.content | b64decode | regex_findall('org_id\s*=\s*"(\d+)"') | first | default('') }}
+    billing_account: >-
+      {{ tfvars_slurp.content | b64decode | regex_findall('billing_account\s*=\s*"([A-Z0-9-]+)"') | first | default('') }}
+    prefix: >-
+      {{ tfvars_slurp.content | b64decode | regex_findall('prefix\s*=\s*"([a-z0-9-]+)"') | first | default('') }}
+    fast_groups: >-
+      {{ dict(tfvars_slurp.content | b64decode | regex_findall('(gcp-[a-z0-9-]+)\s*=\s*"([a-zA-Z0-9.@-]+)"')) }}
+  when: defaults_file_path == ""
+
+- name: Handle Defaults file if present
+  when: defaults_file_path != ""
+  block:
+    - name: Construct defaults file path
+      ansible.builtin.set_fact:
+        full_defaults_path: "{{ (tfvars_file | dirname) ~ '/' ~ defaults_file_path }}"
+
+    - name: Read Defaults file
+      ansible.builtin.include_vars:
+        file: "{{ full_defaults_path }}"
+        name: fast_defaults
+
+    - name: Parse FAST Configuration from defaults file
+      ansible.builtin.set_fact:
+        org_id: "{{ fast_defaults.global.organization.id | string }}"
+        billing_account: "{{ fast_defaults.global.billing_account }}"
+        prefix: "{{ fast_defaults.projects.defaults.prefix }}"
+        fast_groups: >-
+          {{
+            fast_defaults.context.iam_principals | dict2items
+            | selectattr('key', 'match', '^gcp-')
+            | items2dict
+          }}

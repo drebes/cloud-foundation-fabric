@@ -1,0 +1,35 @@
+---
+- name: Set project ID fact
+  ansible.builtin.set_fact:
+    google_workspace_project_id: "{{ remote_quota_project if remote_quota_project != '' else (google_workspace_project_name_prefix + '-' + ('%04x' | format(65535 | random))) }}"
+
+- name: Create Google Cloud Project
+  ansible.builtin.command:
+    cmd: "gcloud projects create {{ google_workspace_project_id }} --organization={{ org_id }} --no-enable-cloud-apis"
+  register: project_creation
+  when: remote_quota_project == ""
+  changed_when: "'created project' in project_creation.stderr"
+  delegate_to: localhost
+
+- name: Enable required services
+  ansible.builtin.command:
+    cmd: "gcloud services enable {{ item }} --project={{ google_workspace_project_id }}"
+  loop: "{{ google_workspace_services }}"
+  changed_when: false
+  delegate_to: localhost
+
+- name: Set ADC quota project
+  ansible.builtin.command:
+    cmd: "gcloud auth application-default set-quota-project {{ google_workspace_project_id }}"
+  changed_when: local_quota_project != google_workspace_project_id
+  delegate_to: localhost
+
+- name: Display the Project ID
+  ansible.builtin.debug:
+    msg: "Project {{ 'found' if remote_quota_project != '' else 'created' }} and configured: {{ google_workspace_project_id }}. ADC quota project has been set."
+- name: Link billing account to quota project
+  ansible.builtin.command:
+    cmd: "gcloud beta billing projects link {{ google_workspace_project_id }} --billing-account={{ billing_account }}"
+  register: link_billing
+  changed_when: "'Billing account' in link_billing.stderr and 'linked' in link_billing.stderr"
+  delegate_to: localhost

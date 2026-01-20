@@ -1,0 +1,180 @@
+---
+- name: Check project creation permission
+  block:
+    - name: Test IAM permissions for project creation
+      ansible.builtin.uri:
+        url: "https://cloudresourcemanager.googleapis.com/v1/organizations/{{ org_id }}:testIamPermissions"
+        method: POST
+        headers:
+          Authorization: "Bearer {{ adc_token }}"
+          Content-Type: "application/json"
+        body_format: json
+        body:
+          permissions:
+            - "resourcemanager.projects.create"
+      register: iam_test
+      failed_when: false
+
+    - name: Check if permission is present
+      ansible.builtin.set_fact:
+        can_create_projects: "{{ 'resourcemanager.projects.create' in (iam_test.json.permissions | default([])) }}"
+
+    - name: Record permission check
+      ansible.builtin.set_fact:
+        preflight_results: >-
+          {{
+            preflight_results + [{
+              'section': 'GOOGLE IAM',
+              'test': 'Project creation perm',
+              'status': (can_create_projects | bool) | ternary('PASS', 'FAIL'),
+              'detail': 'Permission granted' if (can_create_projects | bool) else 'Permission denied. Recommendation: ensure your user has Folder/Org creator roles.'
+            }]
+          }}
+  when: not ansible_check_mode and adc_token != ""
+
+- name: Check Cloud Identity groups
+  block:
+    - name: Verify groups exist
+      ansible.builtin.uri:
+        url: "https://cloudidentity.googleapis.com/v1/groups:lookup?groupKey.id={{ item.value | regex_replace('^(group|user):', '') }}"
+        method: GET
+        headers:
+          Authorization: "Bearer {{ adc_token }}"
+          x-goog-user-project: "{{ active_quota_project }}"
+      register: group_check
+      loop: "{{ fast_groups | dict2items }}"
+      loop_control:
+        label: "{{ item.value }}"
+      failed_when: false
+      when: not (item.value.startswith('user:'))
+
+    - name: Analyze group results
+      ansible.builtin.set_fact:
+        missing_groups: "{{ group_check.results | selectattr('status', 'defined') | selectattr('status', 'ne', 200) | map(attribute='item.value') | list }}"
+
+    - name: Record group check results
+      ansible.builtin.set_fact:
+        preflight_results: >-
+          {{
+            preflight_results + [{
+              'section': 'GOOGLE IAM',
+              'test': 'Cloud Identity groups',
+              'status': (missing_groups | length == 0) | ternary('PASS', 'FAIL'),
+              'detail': ('All groups exist' if (missing_groups | length == 0) else 'Missing or No Access: ' + (missing_groups | join(', ')) + '. Recommendation: run setup_groups.yml')
+            }]
+          }}
+  when: not ansible_check_mode and adc_token != "" and active_quota_project != ""
+
+- name: 6b. Check Admin group membership
+  block:
+    - name: Check membership in admin group
+      ansible.builtin.uri:
+        url: "https://cloudidentity.googleapis.com/v1/groups:lookup?groupKey.id={{ fast_groups['gcp-organization-admins'] | regex_replace('^(group|user):', '') }}"
+        method: GET
+        headers:
+          Authorization: "Bearer {{ adc_token }}"
+          x-goog-user-project: "{{ active_quota_project }}"
+      register: admin_group_lookup
+      failed_when: false
+      when: 
+        - fast_groups['gcp-organization-admins'] is defined
+        - not (fast_groups['gcp-organization-admins'].startswith('user:'))
+
+    - name: Get membership status if group exists
+      ansible.builtin.uri:
+        url: "https://cloudidentity.googleapis.com/v1/{{ admin_group_lookup.json.name }}/memberships:checkTransitiveMembership?query=member_key_id=='{{ adc_user_email }}'"
+        method: GET
+        headers:
+          Authorization: "Bearer {{ adc_token }}"
+          x-goog-user-project: "{{ active_quota_project }}"
+      register: membership_check
+      when: 
+        - fast_groups['gcp-organization-admins'] is defined
+        - not (fast_groups['gcp-organization-admins'].startswith('user:'))
+        - admin_group_lookup.status | default(0) == 200
+      failed_when: false
+
+    - name: Record membership check
+      ansible.builtin.set_fact:
+        preflight_results: >-
+          {{
+            preflight_results + [{
+              'section': 'GOOGLE IAM',
+              'test': 'Admin membership',
+              'status': (membership_check.json.hasMembership | default(false)) | ternary('PASS', 'FAIL'),
+              'detail': ('User is in ' + fast_groups['gcp-organization-admins']) if (membership_check.json.hasMembership | default(false)) else ('User NOT in ' + (fast_groups['gcp-organization-admins'] | default('gcp-organization-admins')) + '. Recommendation: run setup_groups.yml')
+            }]
+          }}
+      when: 
+        - fast_groups['gcp-organization-admins'] is defined
+        - not (fast_groups['gcp-organization-admins'].startswith('user:'))
+  when: not ansible_check_mode and adc_token != "" and active_quota_project != "" and adc_user_email != ""
+
+- name: Check billing account permission
+  block:
+    - name: Test IAM permissions for billing account
+      ansible.builtin.uri:
+        url: "https://cloudbilling.googleapis.com/v1/billingAccounts/{{ billing_account }}:testIamPermissions"
+        method: POST
+        headers:
+          Authorization: "Bearer {{ adc_token }}"
+          Content-Type: "application/json"
+        body_format: json
+        body:
+          permissions:
+            - "billing.accounts.get"
+            - "billing.accounts.update"
+            - "billing.accounts.getIamPolicy"
+            - "billing.accounts.setIamPolicy"
+      register: billing_iam_test
+      failed_when: false
+
+    - name: Check if permissions are present
+      ansible.builtin.set_fact:
+        has_billing_perms: "{{ (billing_iam_test.json.permissions | default([]) | length) > 0 }}"
+
+    - name: Record billing permission check
+      ansible.builtin.set_fact:
+        preflight_results: >-
+          {{
+            preflight_results + [{
+              'section': 'GOOGLE IAM',
+              'test': 'Billing account perm',
+              'status': (has_billing_perms | bool) | ternary('PASS', 'FAIL'),
+              'detail': 'Permissions granted' if (has_billing_perms | bool) else 'Permissions denied. Recommendation: ensure your user is a Billing Account Admin.'
+            }]
+          }}
+  when: not ansible_check_mode and adc_token != ""
+
+- name: Check Organization IAM permission
+  block:
+    - name: Test IAM permissions for Organization setIamPolicy
+      ansible.builtin.uri:
+        url: "https://cloudresourcemanager.googleapis.com/v1/organizations/{{ org_id }}:testIamPermissions"
+        method: POST
+        headers:
+          Authorization: "Bearer {{ adc_token }}"
+          Content-Type: "application/json"
+        body_format: json
+        body:
+          permissions:
+            - "resourcemanager.organizations.setIamPolicy"
+      register: org_iam_test
+      failed_when: false
+
+    - name: Check if IAM modification permission is present
+      ansible.builtin.set_fact:
+        can_set_org_iam: "{{ 'resourcemanager.organizations.setIamPolicy' in (org_iam_test.json.permissions | default([])) }}"
+
+    - name: Record IAM modification permission check
+      ansible.builtin.set_fact:
+        preflight_results: >-
+          {{
+            preflight_results + [{
+              'section': 'GOOGLE IAM',
+              'test': 'Org IAM modification',
+              'status': (can_set_org_iam | bool) | ternary('PASS', 'FAIL'),
+              'detail': 'Permission granted' if (can_set_org_iam | bool) else 'Permission denied. Recommendation: ensure your user is an Organization Admin.'
+            }]
+          }}
+  when: not ansible_check_mode and adc_token != ""

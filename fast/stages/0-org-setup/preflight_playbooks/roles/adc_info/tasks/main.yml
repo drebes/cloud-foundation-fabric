@@ -1,0 +1,57 @@
+---
+- name: Discover ADC File status
+  ansible.builtin.stat:
+    path: "~/.config/gcloud/application_default_credentials.json"
+  register: _adc_file_stat
+
+- name: Read local ADC configuration
+  block:
+    - name: Slurp ADC file
+      ansible.builtin.slurp:
+        src: "~/.config/gcloud/application_default_credentials.json"
+      register: _adc_file_slurp
+
+    - name: Parse local quota project
+      ansible.builtin.set_fact:
+        local_quota_project: "{{ (_adc_file_slurp.content | b64decode | from_json).quota_project_id | default('') }}"
+  when: _adc_file_stat.stat.exists
+
+- name: Get ADC Token and Info
+  block:
+    - name: Fetch ADC token
+      ansible.builtin.command:
+        cmd: "gcloud auth application-default print-access-token"
+      register: _adc_token_cmd
+      changed_when: false
+      failed_when: false
+
+    - name: Fetch Token Details from Google
+      ansible.builtin.uri:
+        url: "https://oauth2.googleapis.com/tokeninfo?access_token={{ _adc_token_cmd.stdout }}"
+        method: GET
+      register: _adc_token_info
+      when: _adc_token_cmd.rc == 0
+      failed_when: false
+
+    - name: Set ADC facts
+      ansible.builtin.set_fact:
+        adc_token: "{{ _adc_token_cmd.stdout if _adc_token_cmd.rc == 0 else '' }}"
+        adc_user_email: "{{ _adc_token_info.json.email | default('') }}"
+        adc_scopes: "{{ (_adc_token_info.json.scope | default('')).split(' ') }}"
+        adc_token_valid: "{{ _adc_token_cmd.rc == 0 and _adc_token_info.status | default(0) == 200 }}"
+  when: not ansible_check_mode
+
+- name: Discover Remote Quota Project
+  ansible.builtin.command:
+    cmd: "gcloud projects list --filter='name~^adc-quota- AND parent.id={{ org_id | default('0') }}' --format='value(projectId)' --limit=1"
+  register: _remote_project_cmd
+  changed_when: false
+  failed_when: false
+  when: 
+    - not ansible_check_mode
+    - org_id is defined
+
+- name: Resolve Active Quota Project
+  ansible.builtin.set_fact:
+    remote_quota_project: "{{ _remote_project_cmd.stdout | default('') }}"
+    active_quota_project: "{{ local_quota_project | default(_remote_project_cmd.stdout | default('')) }}"

@@ -1,0 +1,14 @@
+---
+- name: Manage Cloud Identity Groups
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    # No vars needed here, using group_vars/all.yml
+
+  roles:
+    - fast_info
+    - gcloud_info
+    - gcloud_auth
+    - adc_info
+    - groups

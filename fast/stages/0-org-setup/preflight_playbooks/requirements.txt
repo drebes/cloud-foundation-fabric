@@ -1,0 +1,15 @@
+ansible==13.2.0
+ansible-core==2.20.1
+cffi==2.0.0
+cryptography==46.0.3
+google-auth==2.47.0
+Jinja2==3.1.6
+jmespath==1.0.1
+MarkupSafe==3.0.3
+packaging==25.0
+pyasn1==0.6.1
+pyasn1_modules==0.4.2
+pycparser==2.23
+PyYAML==6.0.3
+resolvelib==1.2.1
+rsa==4.9.1

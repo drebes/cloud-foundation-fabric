@@ -1,0 +1,74 @@
+---
+- name: Record ADC token status
+  ansible.builtin.set_fact:
+    preflight_results: "{{ preflight_results + [{'section': 'GOOGLE AUTH', 'test': 'ADC token issuance', 'status': (adc_token != '') | ternary('PASS', 'FAIL'), 'detail': ('User: ' + adc_user_email) if (adc_token != '') else 'Failed to issue or verify token'}] }}"
+
+- name: Record scope check
+  ansible.builtin.set_fact:
+    has_cloud_platform: "{{ 'https://www.googleapis.com/auth/cloud-platform' in adc_scopes }}"
+  
+- name: Log scope check result
+  ansible.builtin.set_fact:
+    preflight_results: "{{ preflight_results + [{'section': 'GOOGLE AUTH', 'test': 'OAuth scopes', 'status': (has_cloud_platform | bool) | ternary('PASS', 'FAIL'), 'detail': (adc_scopes | join(' ') if adc_scopes | length > 0 else 'None')}] }}"
+
+- name: Record quota project check
+  ansible.builtin.set_fact:
+    quota_status: "{{ 'PASS' if (local_quota_project != '' and local_quota_project == remote_quota_project) else ('FAIL' if local_quota_project == '' else 'PASS') }}"
+    quota_detail: >-
+      {{ 
+        'Quota project: ' + local_quota_project if (local_quota_project != '' and (remote_quota_project == '' or local_quota_project == remote_quota_project))
+        else ('Local: ' + local_quota_project + ' (MISMATCH with Org: ' + remote_quota_project + ')' if local_quota_project != ''
+        else ('No local project configured (Org has: ' + remote_quota_project + '). Recommendation: run setup_quota_project.yml' if remote_quota_project != ''
+        else 'No quota project configured anywhere. Recommendation: run setup_quota_project.yml'))
+      }}
+- name: Log quota project result
+  ansible.builtin.set_fact:
+    preflight_results: "{{ preflight_results + [{'section': 'GOOGLE AUTH', 'test': 'ADC quota project', 'status': quota_status, 'detail': quota_detail}] }}"
+
+- name: Check enabled services on quota project
+  block:
+    - name: Get enabled services on quota project
+      ansible.builtin.command:
+        cmd: gcloud services list --project={{ active_quota_project }} --format=json
+      register: enabled_services_raw
+      changed_when: false
+
+    - name: Parse enabled services
+      ansible.builtin.set_fact:
+        enabled_services: "{{ enabled_services_raw.stdout | from_json | map(attribute='config.name') | list }}"
+        required_services:
+          - bigquery.googleapis.com
+          - cloudbilling.googleapis.com
+          - cloudidentity.googleapis.com
+          - cloudresourcemanager.googleapis.com
+          - essentialcontacts.googleapis.com
+          - iam.googleapis.com
+          - logging.googleapis.com
+          - orgpolicy.googleapis.com
+          - serviceusage.googleapis.com
+
+    - name: Identify missing services
+      ansible.builtin.set_fact:
+        missing_services: "{{ required_services | difference(enabled_services) }}"
+
+    - name: Record services check
+      ansible.builtin.set_fact:
+        preflight_results: "{{ preflight_results + [{'section': 'GOOGLE AUTH', 'test': 'Quota project APIs', 'status': (missing_services | length == 0) | ternary('PASS', 'FAIL'), 'detail': 'All required APIs enabled' if (missing_services | length == 0) else 'Missing: ' + (missing_services | join(', '))}] }}"
+  when: not ansible_check_mode and active_quota_project != ""
+
+- name: Check billing on quota project
+  block:
+    - name: Get billing info for quota project
+      ansible.builtin.command:
+        cmd: gcloud beta billing projects describe {{ active_quota_project }} --format=json
+      register: quota_billing_info
+      changed_when: false
+
+    - name: Check billing status
+      ansible.builtin.set_fact:
+        billing_enabled: "{{ (quota_billing_info.stdout | from_json).billingEnabled | default(false) }}"
+
+    - name: Record billing check
+      ansible.builtin.set_fact:
+        preflight_results: "{{ preflight_results + [{'section': 'GOOGLE AUTH', 'test': 'Quota project Billing', 'status': (billing_enabled | bool) | ternary('PASS', 'FAIL'), 'detail': 'Billing Enabled' if (billing_enabled | bool) else 'Billing DISABLED'}] }}"
+  when: not ansible_check_mode and active_quota_project != ""

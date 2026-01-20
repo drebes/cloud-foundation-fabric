@@ -1,0 +1,28 @@
+---
+- name: gcloud Authentication Gatekeeper
+  block:
+    - name: Instructions for gcloud login
+      ansible.builtin.pause:
+        prompt: |
+          Your Google Cloud authentication is missing or expired.
+          1. Open a NEW terminal and run:
+             gcloud auth login --update-adc
+          2. Complete the login in your browser.
+          3. Press ENTER here to continue the playbook.
+      when: not gcloud_is_authenticated | bool
+
+    - name: Verify login success
+      ansible.builtin.command:
+        cmd: "gcloud projects list --limit=1"
+      register: _auth_verify
+      until: _auth_verify.rc == 0
+      retries: 999
+      delay: 5
+      when: not gcloud_is_authenticated | bool
+      changed_when: true
+      delegate_to: localhost
+
+    - name: Refresh gcloud facts after login
+      ansible.builtin.include_role:
+        name: gcloud_info
+      when: _auth_verify is changed

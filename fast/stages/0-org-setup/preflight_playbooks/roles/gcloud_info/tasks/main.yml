@@ -1,0 +1,35 @@
+---
+- name: Discover gcloud account
+  ansible.builtin.command:
+    cmd: "gcloud auth list --filter=status:ACTIVE --format='value(account)'"
+  register: _gcloud_account_cmd
+  failed_when: false
+  changed_when: false
+  delegate_to: localhost
+
+- name: Verify gcloud session validity
+  ansible.builtin.command:
+    cmd: "gcloud projects list --limit=1"
+  register: _gcloud_verify_cmd
+  failed_when: false
+  changed_when: false
+  delegate_to: localhost
+  when: _gcloud_account_cmd.stdout != ""
+
+- name: Set gcloud facts
+  ansible.builtin.set_fact:
+    gcloud_active_account: "{{ _gcloud_account_cmd.stdout | default('') }}"
+    gcloud_is_authenticated: "{{ _gcloud_account_cmd.stdout != '' and _gcloud_verify_cmd.rc | default(1) == 0 }}"
+
+- name: Record gcloud auth result
+  ansible.builtin.set_fact:
+    preflight_results: >-
+      {{
+        preflight_results + [{
+          'section': 'AUTHENTICATION',
+          'test': 'gcloud CLI session',
+          'status': (gcloud_is_authenticated | bool) | ternary('PASS', 'FAIL'),
+          'detail': 'Authenticated as ' + gcloud_active_account if (gcloud_is_authenticated | bool) else 'Session expired or not logged in. Recommendation: run login.yml'
+        }]
+      }}
+  when: preflight_results is defined
